@@ -14,7 +14,10 @@ const REFRESH_SEC = envNum('REFRESH_SEC', 300);
 const QUERY = env('FLEET_QUERY', 'SELECT * FROM fleet_vehicle_meta');
 
 const ssl = env('DATABASE_SSL', 'false') === 'true' ? { rejectUnauthorized: env('DATABASE_SSL_REJECT_UNAUTHORIZED', 'true') !== 'false' } : undefined;
-const pool = new pg.Pool({ connectionString: env('DATABASE_URL', 'postgres://cw:cw@localhost:5432/fleet'), ssl, max: 2 });
+// Shared database? Set DB_SCHEMA (e.g. cold_chain) so this app's tables live in their own schema and never touch another app's tables.
+const SCHEMA = env('DB_SCHEMA', '');
+if (SCHEMA && !/^[a-z_][a-z0-9_]*$/.test(SCHEMA)) throw new Error('DB_SCHEMA must be lowercase letters, digits and underscores');
+const pool = new pg.Pool({ connectionString: env('DATABASE_URL', 'postgres://cw:cw@localhost:5432/fleet'), ssl, max: 2, options: SCHEMA ? `-c search_path=${SCHEMA}` : undefined });
 const k = kafka('cw-fleet-input');
 const producer = k.producer();
 const sqlFile = (f) => fs.readFileSync(new URL(`../sql/${f}`, import.meta.url), 'utf8');
@@ -33,12 +36,13 @@ async function initDb() {
     try {
       await client.query('BEGIN');
       await client.query('SELECT pg_advisory_xact_lock(727001)'); // safe if two replicas start together
+      if (SCHEMA) await client.query(`CREATE SCHEMA IF NOT EXISTS ${SCHEMA}`);
       await client.query(sqlFile('01_schema.sql'));
       const { rows } = await client.query('SELECT count(*)::int AS n FROM vehicles');
       const seed = mode === 'reseed' || rows[0].n === 0;
       if (seed) await client.query(sqlFile('02_seed.sql'));
       await client.query('COMMIT');
-      log('info', 'database initialised', { schema: 'ensured', seeded: seed, vehiclesBefore: rows[0].n });
+      log('info', 'database initialised', { schema: SCHEMA || 'default search_path', seeded: seed, vehiclesBefore: rows[0].n });
       return;
     } catch (e) {
       await client.query('ROLLBACK').catch(() => {});
