@@ -8,7 +8,7 @@ export const env = (name, def) => (process.env[name] !== undefined && process.en
 export const envNum = (name, def) => Number(env(name, def));
 export const envBool = (name, def = false) => String(env(name, def)).toLowerCase() === 'true';
 
-const SERVICE = env('SERVICE_NAME', 'service');
+const SERVICE = env('SERVICE_NAME', 'fleet-input');
 export const log = (level, msg, extra = {}) =>
   console.log(JSON.stringify({ t: new Date().toISOString(), level, svc: SERVICE, msg, ...extra }));
 
