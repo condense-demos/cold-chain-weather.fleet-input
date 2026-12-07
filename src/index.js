@@ -4,7 +4,7 @@
 // The SQL is configuration, not code: point it at any table/view that returns the same columns.
 import pg from 'pg';
 import crypto from 'node:crypto';
-import { env, envNum, log, logProduced, LOG_EVENTS, kafka, ensureTopics, startHealth, onShutdown } from './common.js';
+import { env, envNum, log, enforceRetention, logProduced, LOG_EVENTS, kafka, ensureTopics, startHealth, onShutdown } from './common.js';
 import pkg from '../package.json' with { type: 'json' };
 
 const TOPIC = env('TOPIC_META', 'cw.fleet.meta');
@@ -68,6 +68,7 @@ async function poll() {
 }
 
 await ensureTopics(k, [TOPIC]);
+enforceRetention(k, [TOPIC]);
 await producer.connect();
 startHealth(() => ({ version: pkg.version, polls, produced, lastError }));
 await poll();

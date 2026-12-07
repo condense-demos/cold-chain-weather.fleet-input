@@ -1,7 +1,8 @@
 // Shared runtime helpers: config, logging, Kafka wiring, health endpoint.
 // Deliberately tiny so the connector logic stays the focus of each repo.
 import http from 'node:http';
-import { Kafka, logLevel } from 'kafkajs';
+import kafkajs from 'kafkajs';
+const { Kafka, logLevel, ConfigResourceTypes } = kafkajs;
 
 export const env = (name, def) => (process.env[name] !== undefined && process.env[name] !== '' ? process.env[name] : def);
 export const envNum = (name, def) => Number(env(name, def));
@@ -95,3 +96,39 @@ export function onShutdown(fn) {
 }
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * POC housekeeping: cap how long (and how much) each topic keeps, so the demo never grows without bound.
+ * Best effort and idempotent: waits for the platform to create the topics, applies the limits once, then stops.
+ * Needs permission to alter topic configs; if the platform refuses, set the same values in the Condense topic settings.
+ * Disable with TOPIC_RETENTION_MS=0. State topics are re-published every POLL_SEC/REFRESH_SEC, so keep retention well above those.
+ */
+export function enforceRetention(k, topics) {
+  const retentionMs = envNum('TOPIC_RETENTION_MS', 3600000);
+  if (!retentionMs) return;
+  const entries = [
+    { name: 'cleanup.policy', value: 'delete' },
+    { name: 'retention.ms', value: String(retentionMs) },
+    { name: 'retention.bytes', value: String(envNum('TOPIC_RETENTION_BYTES', 52428800)) },
+    { name: 'segment.ms', value: String(envNum('TOPIC_SEGMENT_MS', 600000)) },
+  ];
+  const pending = new Set(topics);
+  let warned = false;
+  const attempt = async () => {
+    const admin = k.admin();
+    try {
+      await admin.connect();
+      const existing = new Set(await admin.listTopics());
+      for (const t of [...pending]) {
+        if (!existing.has(t)) continue;
+        await admin.alterConfigs({ validateOnly: false, resources: [{ type: ConfigResourceTypes.TOPIC, name: t, configEntries: entries }] });
+        pending.delete(t);
+        log('info', 'RETENTION applied', { topic: t, retentionMs, retentionBytes: entries[2].value });
+      }
+    } catch (e) {
+      if (!warned) { warned = true; log('warn', 'could not apply topic retention (set it in Condense topic settings instead)', { err: String(e).slice(0, 200) }); }
+    } finally { await admin.disconnect().catch(() => {}); }
+    if (pending.size) setTimeout(attempt, 30000).unref();
+  };
+  setTimeout(attempt, 5000).unref();
+}
