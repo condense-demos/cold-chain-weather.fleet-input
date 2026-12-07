@@ -1,0 +1,11 @@
+{
+  "name": "cold-chain-weather.fleet-input",
+  "version": "1.0.0",
+  "description": "Condense custom input connector: fleet metadata database (Postgres) -> Kafka topic.",
+  "type": "module",
+  "license": "MIT",
+  "main": "src/index.js",
+  "scripts": { "start": "node src/index.js" },
+  "dependencies": { "kafkajs": "^2.2.4", "pg": "^8.13.1" },
+  "engines": { "node": ">=20" }
+}
