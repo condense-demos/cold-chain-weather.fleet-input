@@ -2,6 +2,7 @@
 // Polls a relational DB, maps each row to a vehicle-meta message and produces it
 // when it changes (plus a periodic full refresh so late joiners converge).
 // The SQL is configuration, not code: point it at any table/view that returns the same columns.
+import fs from 'node:fs';
 import pg from 'pg';
 import crypto from 'node:crypto';
 import { env, envNum, log, enforceRetention, logProduced, LOG_EVENTS, kafka, ensureTopics, startHealth, onShutdown } from './common.js';
@@ -16,6 +17,37 @@ const ssl = env('DATABASE_SSL', 'false') === 'true' ? { rejectUnauthorized: env(
 const pool = new pg.Pool({ connectionString: env('DATABASE_URL', 'postgres://cw:cw@localhost:5432/fleet'), ssl, max: 2 });
 const k = kafka('cw-fleet-input');
 const producer = k.producer();
+const sqlFile = (f) => fs.readFileSync(new URL(`../sql/${f}`, import.meta.url), 'utf8');
+
+/**
+ * POC convenience (AUTO_INIT_DB=true): create the schema on start and seed the 3 demo vehicles when the table is empty,
+ * so a fresh CNPG database needs no manual step. Existing rows are never overwritten, so edits made in the DB survive restarts.
+ * AUTO_INIT_DB=reseed restores the demo values on every start. Leave it off (default) for a real fleet database.
+ */
+async function initDb() {
+  const mode = env('AUTO_INIT_DB', 'false');
+  if (mode !== 'true' && mode !== 'reseed') return;
+  for (let attempt = 1; ; attempt++) {
+    const client = await pool.connect().catch((e) => { log('warn', 'database not reachable yet, retrying', { attempt, err: String(e).slice(0, 160) }); return null; });
+    if (!client) { await new Promise((r) => setTimeout(r, 5000)); continue; }
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock(727001)'); // safe if two replicas start together
+      await client.query(sqlFile('01_schema.sql'));
+      const { rows } = await client.query('SELECT count(*)::int AS n FROM vehicles');
+      const seed = mode === 'reseed' || rows[0].n === 0;
+      if (seed) await client.query(sqlFile('02_seed.sql'));
+      await client.query('COMMIT');
+      log('info', 'database initialised', { schema: 'ensured', seeded: seed, vehiclesBefore: rows[0].n });
+      return;
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => {});
+      log('error', 'database init failed', { err: String(e) });
+      throw e;
+    } finally { client.release(); }
+  }
+}
+
 const seen = new Map(); // vehicleId -> hash
 let lastRefresh = 0, polls = 0, produced = 0, lastError = null;
 
@@ -67,6 +99,7 @@ async function poll() {
   }
 }
 
+await initDb();
 await ensureTopics(k, [TOPIC]);
 enforceRetention(k, [TOPIC]);
 await producer.connect();

@@ -16,6 +16,7 @@ Postgres (fleet_vehicle_meta view)  ──►  [this connector]  ──►  cw.f
 |---|---|---|
 | `DATABASE_URL` | `postgres://cw:cw@localhost:5432/fleet` | Connection string (store as a secret in Condense) |
 | `DATABASE_SSL` | `false` | `true` for TLS (`DATABASE_SSL_REJECT_UNAUTHORIZED=false` for a private CA) |
+| `AUTO_INIT_DB` | `false` | POC convenience. `true`: create the schema on start and seed the 3 demo vehicles if the `vehicles` table is empty (existing rows are never overwritten, so DB edits survive restarts). `reseed`: restore the demo values on every start. Leave off for a real fleet database. SQL is in [`sql/`](sql) |
 | `FLEET_QUERY` | `SELECT * FROM fleet_vehicle_meta` | Must return the columns below |
 | `POLL_SEC` | `15` | Change-detection interval |
 | `REFRESH_SEC` | `300` | Re-emit everything this often |
